@@ -1,5 +1,6 @@
-# Logs
-logs
+# Logs (anchored: an unanchored "logs" also ignored src/modules/logs/, which
+# is why logs.routes.ts never made it into git)
+/logs
 *.log
 npm-debug.log*
 yarn-debug.log*

@@ -37,6 +37,21 @@ Health check:
 curl http://localhost:5000/health
 ```
 
+### Demo account (no email / no OTP)
+
+SMTP is left empty in `.env`, so nothing is ever sent — OTP codes come back as
+`devCode` in the API response. For a zero-friction login there is a pre-verified
+seeded account:
+
+```bash
+node scripts/seed-demo-user.mjs   # idempotent — safe to re-run (resets the password)
+# email    : demo@codecity.local
+# password : Demo@12345
+```
+
+The credentials live in `.env` (`DEMO_EMAIL` / `DEMO_PASSWORD` / `DEMO_NAME`).
+Re-run the script after changing them.
+
 Notes:
 
 - Only `MONGO_URI` usually needs attention; sensible defaults otherwise.
