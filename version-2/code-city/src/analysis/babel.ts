@@ -1,115 +1,115 @@
-import { promises as fs } from 'node:fs'
-import * as path from 'node:path'
-import { parse } from '@babel/parser'
-import * as traverseModule from '@babel/traverse'
-import { FileGraph, FileMetrics, GraphEdge, GraphNode } from './types.js'
+import { promises as fs } from 'node:fs';
+import * as path from 'node:path';
+import { parse } from '@babel/parser';
+import * as traverseModule from '@babel/traverse';
+import { FileGraph, FileMetrics, GraphEdge, GraphNode } from './types.js';
 
-// visit the tree
+// ESM interop
 const traverse = ((traverseModule as any).default ?? traverseModule) as (
   ast: any,
   visitor: any,
-) => void
-const MAX_BYTES = 1024 * 1024
+) => void;
 
-/**
- *  reading one file from DISK
- * root :Root directory of the repo like SRC
- * absPath:Absolute path of the file analyze
- * */
-export async function readFileGraph (
+const MAX_BYTES = 1024 * 1024;
+
+export async function readFileGraph(
   root: string,
   absPath: string,
 ): Promise<FileGraph> {
-  const rel = path.relative(root, absPath).split(path.sep).join('/')
-  // store metadata like file's size and more
-  const stat = fs.stat(absPath)
+  const rel = path.relative(root, absPath).split(path.sep).join('/');
+  const stat = await fs.stat(absPath);
 
-  if ((await stat).size > MAX_BYTES) {
+  if (stat.size > MAX_BYTES) {
     return {
       file: rel,
       status: 'skipped',
       nodes: [],
       edges: [],
       error: 'file larger than 1 MB',
-      size: (await stat).size,
-    }
+      size: stat.size,
+    };
   }
-  // without UTF-8 babel return buffer but with this return string
-  const code = await fs.readFile(absPath, 'utf-8')
-  return buildGraph(rel, code, (await stat).size)
+
+  const code = await fs.readFile(absPath, 'utf-8');
+  return buildGraph(rel, code, stat.size);
 }
 
-/**
- * the heart of analyze
- * Take source code and return its structural representation
- * @param rel -rel provides a path location
- * @param code code provide which function contain type
- * @param size size provide size of file
- * @returns
- */
-export function buildGraph (rel: string, code: string, size: number): FileGraph {
-  // fileKey will be give name of file
-  const fileKey = `file:${rel}`
-  const nodes: GraphNode[] = []
-  const edges: GraphEdge[] = []
-  // Store Identifiers of node that have already added or not and using SET it always return unique values
-  const seen = new Set<string>()
-  // metrics measurements and characteristic of the file
-  const metrics = emptyMetrics(code)
+export function buildGraph(rel: string, code: string, size?: number): FileGraph {
+  const fileKey = `file:${rel}`;
+  const nodes: GraphNode[] = [];
+  const edges: GraphEdge[] = [];
+  const seen = new Set<string>();
+  const metrics = emptyMetrics(code);
 
-  const addNode = (n: GraphNode) => {
-    // node is present or not or analyzed first or not check
-    if (seen.has(n.key)) return
-    // if not then add in node
-    seen.add(n.key)
-    nodes.push(n)
-  }
+  // Helper to extract name from AST node
+  const nameOf = (n: any): string => {
+    if (!n) return '';
+    if (n.type === 'Identifier') return n.name;
+    if (n.type === 'ThisExpression') return 'this';
+    if (n.type === 'MemberExpression') {
+      const o = nameOf(n.object);
+      const pr = n.computed ? '' : nameOf(n.property);
+      return o && pr ? `${o}.${pr}` : o || pr;
+    }
+    return '';
+  };
 
-  const addEdge = (e: GraphEdge) => edges.push(e)
+  // addNode returns boolean: true if new, false if duplicate
+  const addNode = (n: GraphNode): boolean => {
+    if (seen.has(n.key)) return false;
+    seen.add(n.key);
+    nodes.push(n);
+    return true;
+  };
+
+  const addEdge = (e: GraphEdge) => edges.push(e);
+
+  // Add file node
   addNode({
-    name: path.posix.basename(rel),
     key: fileKey,
     Type: 'file',
+    name: path.posix.basename(rel),
     path: rel,
     metrics: { loc: metrics.loc, size },
-  })
+  });
 
-  const fnKey = (name: string) => `function:${rel}:${name}`
-  const clsKey = (name: string) => `class:${rel}:${name}`
-  const mthKey = (c: string, m: string) => `method:${rel}:${c}:${m}`
+  // Key generators
+  const fnKey = (name: string) => `function:${rel}:${name}`;
+  const clsKey = (name: string) => `class:${rel}:${name}`;
+  const mthKey = (c: string, m: string) => `method:${rel}:${c}.${m}`;
 
-  const classNameOF = (p: any): string | null =>
+  const classNameOf = (p: any): string | null =>
     p.findParent((x: any) => x.isClassDeclaration() || x.isClassExpression())
-      ?.node?.id?.name ?? null
+      ?.node?.id?.name ?? null;
 
   const keyFunction = (fp: any): string => {
-    const n = fp.node
+    const n = fp.node;
     if (n.type === 'ClassMethod' || n.type === 'ObjectMethod') {
-      const m = n.key?.name || n.key?.value
-      const c = classNameOF(fp)
-      if (m && c) return mthKey(c, String(m))
-      if (m) return fnKey(String(m))
+      const m = n.key?.name || n.key?.value;
+      const c = classNameOf(fp);
+      if (m && c) return mthKey(c, String(m));
+      if (m) return fnKey(String(m));
     }
-    if (n.type === 'FunctionDeclaration' && n.id?.name) return fnKey(n.id.name)
+    if (n.type === 'FunctionDeclaration' && n.id?.name) return fnKey(n.id.name);
 
-    const p = fp.parent
-    if (p?.type === 'VariableDeclarator' && p.id?.name) return fnKey(p.id.name)
+    const p = fp.parent;
+    if (p?.type === 'VariableDeclarator' && p.id?.name) return fnKey(p.id.name);
     if (p?.type === 'ObjectProperty') {
-      const k = p?.key?.name ?? p?.key?.value
-      if (k) return fnKey(k)
+      const k = p?.key?.name ?? p?.key?.value;
+      if (k) return fnKey(k);
     }
     if (
       p?.type === 'AssignmentExpression' &&
       p.left?.type === 'MemberExpression'
     ) {
-      const prop = p.left?.property?.name ?? p.left.property?.value
-      if (prop) return fnKey(String(prop))
+      const prop = p.left?.property?.name ?? p.left.property?.value;
+      if (prop) return fnKey(String(prop));
     }
     if (n.id?.name) {
-      return fnKey(n.id?.name)
+      return fnKey(n.id?.name);
     }
-    return fnKey(`anon:${n.loc?.start?.line ?? 0}`)
-  }
+    return fnKey(`anon:${n.loc?.start?.line ?? 0}`);
+  };
 
   const declareFunction = (
     key: string,
@@ -117,26 +117,26 @@ export function buildGraph (rel: string, code: string, size: number): FileGraph 
     line?: number,
     parent = fileKey,
   ) => {
-    addNode({
-      key: key,
+    const isNew = addNode({
+      key,
       Type: 'function',
       name,
       path: rel,
       qualifiedName: name,
       parentKey: parent,
       metrics: { line },
-    })
+    });
 
-    addEdge({ fromKey: parent, toKey: key, type: 'contains' })
-  }
+    if (isNew) addEdge({ fromKey: parent, toKey: key, type: 'contains' });
+  };
 
-  let ast: any
+  let ast: any;
   try {
     ast = parse(code, {
       sourceType: 'unambiguous',
       plugins: ['typescript', 'jsx', 'decorators-legacy'],
       errorRecovery: true,
-    })
+    });
   } catch (error) {
     return {
       file: rel,
@@ -146,21 +146,20 @@ export function buildGraph (rel: string, code: string, size: number): FileGraph 
       edges,
       error: error instanceof Error ? error.message : String(error),
       size,
-    }
+    };
   }
 
   traverse(ast, {
-    ImportDeclaration (p: any) {
-      const spec = String(p.node.source.value)
-      metrics.imports.push(spec)
-      addEdge({ fromKey: fileKey, toName: spec, type: 'imports' })
+    ImportDeclaration(p: any) {
+      const spec = String(p.node.source.value);
+      metrics.imports.push(spec);
+      addEdge({ fromKey: fileKey, toName: spec, type: 'imports' });
     },
 
-    ClassDeclaration (p: any) {
-      // p.node.id.name will return class name if not exists return
-      const name = p.node?.id?.name
-      if (!name) return
-      metrics.classes.push(name)
+    ClassDeclaration(p: any) {
+      const name = p.node?.id?.name;
+      if (!name) return;
+      metrics.classes.push(name);
       addNode({
         key: clsKey(name),
         name,
@@ -169,18 +168,17 @@ export function buildGraph (rel: string, code: string, size: number): FileGraph 
         parentKey: fileKey,
         qualifiedName: name,
         metrics: { line: p.node.loc?.start?.line },
-      })
-      addEdge({ fromKey: fileKey, type: 'contains', toKey: clsKey(name) })
+      });
+      addEdge({ fromKey: fileKey, type: 'contains', toKey: clsKey(name) });
     },
 
-    // this function for method inn class
-    ClassMethod (p: any) {
-      const m = p.node.key?.name ?? p.node.key?.value
-      if (!m) return
-      const c = classNameOF(p)
-      metrics.functions.push(String(m))
-      const key = c ? mthKey(c, String(m)) : fnKey(String(m))
-      const parent = c ? clsKey(c) : fileKey
+    ClassMethod(p: any) {
+      const m = p.node.key?.name ?? p.node.key?.value;
+      if (!m) return;
+      const c = classNameOf(p);
+      metrics.functions.push(String(m));
+      const key = c ? mthKey(c, String(m)) : fnKey(String(m));
+      const parent = c ? clsKey(c) : fileKey;
       addNode({
         key,
         Type: c ? 'method' : 'function',
@@ -189,109 +187,191 @@ export function buildGraph (rel: string, code: string, size: number): FileGraph 
         qualifiedName: c ? `${c}.${m}` : String(m),
         parentKey: parent,
         metrics: { line: p.node.loc?.start?.line },
-      })
-      addEdge({ fromKey: parent, type: 'contains', toKey: key })
+      });
+      addEdge({ fromKey: parent, type: 'contains', toKey: key });
     },
-    FunctionDeclaration (p: any) {
-      // p.node.id?name is the name of function and if not then return
-      const name = p.node.id?.name
-      if (!name) return
-      metrics.functions.push(name)
-      
-      const fp = p.getFunctionParent()
-      const parent = fp ? keyFunction(fp) : fileKey
-      console.log(fnKey(fileKey),name, p.node.loc.start?.line,parent,"##################################33")
-      declareFunction(fnKey(fileKey), name, p.node.loc.start?.line,parent)
+
+    FunctionDeclaration(p: any) {
+      const name = p.node.id?.name;
+      if (!name) return;
+      metrics.functions.push(name);
+
+      const fp = p.findParent((x: any) => x.isFunction());
+      const parent = fp ? keyFunction(fp) : fileKey;
+
+      declareFunction(fnKey(name), name, p.node.loc?.start?.line, parent);
     },
-    VariableDeclarator (p: any) {
-      // console.log('VariableDeclaration', p.node.kind, p.node)
-      const init = p.node.init
-      const name = p.node.id?.name
-      console.log('Varibal Decleation', init,name )
-      if (!name || !init) return
+
+    VariableDeclarator(p: any) {
+      const init = p.node.init;
+      const name = p.node.id?.name;
+      if (!name || !init) return;
       if (
         init.type !== 'ArrowFunctionExpression' &&
         init.type !== 'FunctionExpression'
-      ) return
-      metrics.functions.push(name)
-      declareFunction(fnKey(name), name, init.loc?.start?.line)
+      )
+        return;
+      metrics.functions.push(name);
+      declareFunction(fnKey(name), name, init.loc?.start?.line);
     },
-    AssignmentExpression (p: any) {
-      const left = p.node.left
-      const right = p.node.right
-      if (left?.type !== 'MemberExpression') return
+
+    AssignmentExpression(p: any) {
+      const left = p.node.left;
+      const right = p.node.right;
+      if (left?.type !== 'MemberExpression') return;
       if (
         right?.type !== 'FunctionExpression' &&
         right?.type !== 'ArrowFunctionExpression'
       )
-        return
+        return;
 
-      const obj = left.object?.name
-      const prop = left.property?.name ?? left.property?.value
-      if (obj === 'module' && prop === 'export') {
-        const name = right?.id?.name ?? 'module.exports'
-        metrics.exports.push('module.exports')
-        declareFunction(fnKey(name), name, right?.loc?.start?.line)
+      const obj = left.object?.name;
+      const prop = left.property?.name ?? left.property?.value;
+      if (obj === 'module' && prop === 'exports') {
+        const name = right?.id?.name ?? 'module.exports';
+        metrics.exports.push('module.exports');
+        declareFunction(fnKey(name), name, right?.loc?.start?.line);
       } else if (obj === 'exports' && prop) {
-        metrics.exports.push(String(prop))
+        metrics.exports.push(String(prop));
         declareFunction(
           fnKey(String(prop)),
           String(prop),
           right?.loc?.start?.line,
-        )
+        );
       }
     },
-    CallExpression (p: any) {
-      const callee = p.node.callee
+
+    CallExpression(p: any) {
+      const callee = p.node.callee;
 
       if (callee.type === 'Identifier' && callee.name === 'require') {
-        const arg = p.node.arguments[0]
-
-        if (arg.type === 'StringLiteral') {
-          metrics.requires.push(arg.value)
-          addEdge({ fromKey: fileKey, toName: arg.value, type: 'requires' })
+        const arg = p.node.arguments[0];
+        if (arg?.type === 'StringLiteral') {
+          metrics.requires.push(arg.value);
+          addEdge({ fromKey: fileKey, toName: arg.value, type: 'requires' });
         }
-        return
+        return;
       }
-      const nameOf = (n: any): string => {
-        if (!n) return ''
-        if (n.type === 'Identifier') return n.name
-        if (n.type === 'ThisExpression') return 'this'
-        if (n.type === 'MemberExpression') {
-          const o = nameOf(n.object)
-          const pr = n.computed ? '' : nameOf(n.property)
-          return o && pr ? `${o}.${pr}` : o || pr
-        }
-        return ''
-      }
-      const target = nameOf(callee)
-      if (!target || target.startsWith('console.')) return
 
-      const fp = p.getFunctionParent()
-      let from = fileKey
+      if (
+        callee.type === 'MemberExpression' &&
+        callee.object?.name === 'console'
+      ) {
+        const prop = callee.property?.name ?? callee.property?.value;
+        if (prop === 'log') metrics.hasConsoleLog = true;
+        if (prop === 'error') metrics.hasConsoleError = true;
+      }
+
+      const target = nameOf(callee);
+      if (!target || target.startsWith('console.')) return;
+
+      const fp = p.findParent((x: any) => x.isFunction());
+      let from = fileKey;
       if (fp) {
-        from = keyFunction(fp)
+        from = keyFunction(fp);
         if (!seen.has(from)) {
           declareFunction(
             from,
-            from.split(':').pop()!,
+            from.slice(`function:${rel}:`.length),
             fp.node.loc?.start?.line,
-          )
+          );
         }
       }
-      addEdge({ fromKey: from, toName: target, type: 'calls' })
+      addEdge({ fromKey: from, toName: target, type: 'calls' });
     },
-  })
-  return { file: rel, status: 'ok', metrics, nodes, edges, size }
+
+    // Complexity metrics
+    IfStatement() {
+      metrics.complexity++;
+    },
+    ForStatement() {
+      metrics.complexity++;
+    },
+    WhileStatement() {
+      metrics.complexity++;
+    },
+    DoWhileStatement() {
+      metrics.complexity++;
+    },
+    ForInStatement() {
+      metrics.complexity++;
+    },
+    ForOfStatement() {
+      metrics.complexity++;
+    },
+    SwitchCase(p: any) {
+      if (p.node.test) metrics.complexity++;
+    },
+    ConditionalExpression() {
+      metrics.complexity++;
+    },
+    LogicalExpression(p: any) {
+      if (['&&', '||', '??'].includes(p.node.operator)) metrics.complexity++;
+    },
+
+    // Error handling
+    TryStatement() {
+      metrics.hasTryCatch = true;
+    },
+    ThrowStatement() {
+      metrics.hasThrow = true;
+    },
+    AwaitExpression() {
+      metrics.hasAwait = true;
+    },
+    CatchClause(p: any) {
+      metrics.hasTryCatch = true;
+      metrics.complexity++;
+
+      const body = p.node.body?.body || [];
+      const logged = body.some(
+        (n: any) =>
+          n.type === 'ExpressionStatement' &&
+          n.expression?.type === 'CallExpression' &&
+          n.expression.callee?.type === 'MemberExpression' &&
+          n.expression.callee.object?.name === 'console',
+      );
+      const rethrown = body.some((n: any) => n.type === 'ThrowStatement');
+      const returned = body.some((n: any) => n.type === 'ReturnStatement');
+
+      if (logged && !rethrown && !returned) metrics.hasSilentCatch = true;
+    },
+
+    MemberExpression(p: any) {
+      if (nameOf(p.node).startsWith('process.env'))
+        metrics.hasProcessEnv = true;
+    },
+  });
+
+  // Merge metrics onto file node
+  const fileNode = nodes.find(n => n.key === fileKey);
+  if (fileNode) {
+    fileNode.metrics = {
+      ...fileNode.metrics,
+      ...metrics,
+    };
+  }
+
+  return { file: rel, status: 'ok', metrics, nodes, edges, size };
 }
 
 function emptyMetrics(code: string): FileMetrics {
   return {
     loc: code.split('\n').length,
     complexity: 1,
-    imports: [], requires: [], exports: [], classes: [], functions: [],
-    hasTryCatch: false, hasThrow: false, hasAwait: false, hasProcessEnv: false,
-    hasConsoleLog: false, hasConsoleError: false, hasSilentCatch: false,
-    hasExternalCall: false, hasDecorator: false,
+    imports: [],
+    requires: [],
+    exports: [],
+    classes: [],
+    functions: [],
+    hasTryCatch: false,
+    hasThrow: false,
+    hasAwait: false,
+    hasProcessEnv: false,
+    hasConsoleLog: false,
+    hasConsoleError: false,
+    hasSilentCatch: false,
+    hasExternalCall: false,
+    hasDecorator: false,
   };
 }
