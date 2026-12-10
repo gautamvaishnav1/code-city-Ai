@@ -32,6 +32,7 @@ export interface GraphEdge{
     toKey?:string;
     type:EdgeType;
     resolved?:boolean
+    weight?:number
 }
 
 // ─────────────────────────────────────────────

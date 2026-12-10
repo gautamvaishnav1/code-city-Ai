@@ -1,7 +1,7 @@
 import { URL } from 'url'
 
 export interface ParsedRepoUrl {
-  owner: String
+  owner: string
   repo: string
   ref?: string
 }

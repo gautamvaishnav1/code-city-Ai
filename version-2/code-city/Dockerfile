@@ -1,3 +1,4 @@
+
 # ============================================
 # STAGE 1: Install dependencies + Build
 # ============================================
@@ -8,8 +9,6 @@ RUN apk add --no-cache git
 WORKDIR /app
 
 COPY package*.json ./
-
-# Changed to npm install and removed --silent
 RUN npm install
 
 COPY . .
@@ -27,18 +26,21 @@ ENV NODE_ENV=production
 WORKDIR /app
 
 COPY package*.json ./
-
-# Changed to npm install and removed --silent
 RUN npm install --omit=dev
 
 COPY --from=builder /app/dist ./dist
 
-# Create non-root user for security
-RUN addgroup -S nestgroup && adduser -S nestuser -G nestgroup
-RUN chown -R nestuser:nestgroup /app
-USER nestuser
-
+# Install Git while still root
 RUN apk add --no-cache git
+
+# Create non-root user
+RUN addgroup -S nestgroup && adduser -S nestuser -G nestgroup
+
+# Set permissions
+RUN chown -R nestuser:nestgroup /app
+
+# Run application as non-root
+USER nestuser
 
 EXPOSE 3000
 
