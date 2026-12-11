@@ -9,7 +9,11 @@ export class AnalysisController {
     @Post('url')
     async analyzeUrl(@Body() dto :AnalyzeUrlDto){
       const res= await this.analysisService.analyze(dto)
+<<<<<<< HEAD
+      const {...rest} = res;
+=======
       const {graph,...rest} = res;
+>>>>>>> origin/main
       return rest
     }
 
