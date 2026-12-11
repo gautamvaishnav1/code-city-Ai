@@ -1,4 +1,4 @@
-import { Inject, Injectable } from '@nestjs/common';
+import { Inject, Injectable, Logger } from '@nestjs/common';
 import * as repoSourceInterface from './repo-source.interface.js';
 import * as codeSourceInterface from './code.parser.interface.js';
 import { GraphBuilderService } from './graph-builder.service.js';
@@ -8,9 +8,12 @@ import { AnalyzeUrlDto } from './analysis-url.dto.js';
 import { FileGraph, RepoGraph } from './types.js';
 import { compactGraph } from './compact.js';
 import { StorageService } from './storage.service.js';
+import { FetchedRepo } from './repo-source.interface.js';
+import { Types } from 'mongoose';
 
 @Injectable()
 export class AnalysisService {
+  private readonly logger = new Logger(AnalysisService.name);
   constructor(
     @Inject(repoSourceInterface.REPO_SOURCE)
     private readonly source: repoSourceInterface.RepoSource,
@@ -52,28 +55,29 @@ export class AnalysisService {
   }
 
   private buildTotals(drafts: FileGraph[], graph: RepoGraph) {
-  return {
-    // group A — file health (from the drafts)
-    files: drafts.length,
-    parsed: drafts.filter((d) => d.status === 'ok').length,
-    failed: drafts.filter((d) => d.status === 'parse_error').length,
-    skipped: drafts.filter((d) => d.status === 'skipped').length,
+    return {
+      // group A — file health (from the drafts)
+      files: drafts.length,
+      parsed: drafts.filter((d) => d.status === 'ok').length,
+      failed: drafts.filter((d) => d.status === 'parse_error').length,
+      skipped: drafts.filter((d) => d.status === 'skipped').length,
 
-    // group B — graph shape (from the COMPACTED graph)
-    nodes: graph.nodes.length,
-    edges: graph.edges.length,
-    resolvedEdges: graph.edges.filter((e) => e.resolved).length,
-    unresolvedEdges: graph.edges.filter((e) => e.resolved === false).length,
-  };
-}
+      // group B — graph shape (from the COMPACTED graph)
+      nodes: graph.nodes.length,
+      edges: graph.edges.length,
+      resolvedEdges: graph.edges.filter((e) => e.resolved).length,
+      unresolvedEdges: graph.edges.filter((e) => e.resolved === false).length,
+    };
+  }
 
   async analyze(dto: AnalyzeUrlDto) {
     const target = parseGitHubUrl(dto.repoUrl);
     const ref = dto.ref || target.ref;
     // console.log(target,"tareget")
-    const fetched = await this.source.fetch(target.owner, target.repo, ref);
-
+    let runId: Types.ObjectId | null = null;
+    let fetched: FetchedRepo | null = null;
     try {
+      fetched = await this.source.fetch(target.owner, target.repo, ref);
       const cached = await this.storageService.findCompleteRun(
         dto.repoUrl,
         fetched.commit,
@@ -90,20 +94,27 @@ export class AnalysisService {
           cached: true,
         };
       }
-      const repoDoc = await this.storageService.findOrCreateRepo(target.owner,target.repo,dto.repoUrl);
-      const run = await this.storageService.createRun(repoDoc._id,dto.repoUrl,ref)
-
+      const repoDoc = await this.storageService.findOrCreateRepo(
+        target.owner,
+        target.repo,
+        dto.repoUrl,
+      );
+      const run = await this.storageService.createRun(
+        repoDoc._id,
+        dto.repoUrl,
+        ref,
+      );
 
       const files = await walkCodeFiles(fetched.folder);
       const drafts = await this.code.parse(fetched.folder, files);
       const graph = this.graphBuilder.build(drafts);
-      console.log(graph,"#####################")
       const lessNoise = compactGraph(graph);
-      const totals = this.buildTotals(drafts,lessNoise)
+      const totals = this.buildTotals(drafts, lessNoise);
       const summary = this.summarize(lessNoise);
-      await this.storageService.saveGraph(run._id,repoDoc._id,lessNoise)
+      await this.storageService.saveGraph(run._id, repoDoc._id, lessNoise);
 
-      await this.storageService.completeRun(run._id,totals,summary)
+      await this.storageService.completeRun(run._id, totals, summary);
+      runId = run._id;
       // console.log(files,graph,drafts,fetched)
       return {
         owner: target.owner,
@@ -112,10 +123,22 @@ export class AnalysisService {
         commit: fetched.commit,
         totals,
         summary: summary,
-        graph,
+        // graph,
       };
-    }catch(err:any){console.log(err,"Error");throw new Error(err);} finally {
-      await fetched.cleanup();
+    } catch (error: any) {
+      const message = error instanceof Error ? error.message : String(error);
+      this.logger.error(`analysis failed: ${message}`);
+       if (runId) {
+        await this.storageService
+          .failRun(runId, message)
+          .catch((e) => this.logger.error('could not mark run failed', e));
+          // ↑ a DB outage must not replace the original error
+      }
+    } finally {
+       if (fetched) {
+        await fetched.cleanup().catch((e) => this.logger.warn('cleanup failed', e));
+        // ↑ a cleanup failure must not fail the request
+      }
     }
   }
 }

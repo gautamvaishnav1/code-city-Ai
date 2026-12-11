@@ -9,6 +9,7 @@ import { GraphBuilderService } from './graph-builder.service.js';
 import { StorageService } from './storage.service.js';
 import { MongooseModule } from '@nestjs/mongoose';
 import { AnalysisRun, AnalysisRunSchema, Repo, RepoSchema, StoredEdge, StoredEdgeSchema, StoredNode, StoredNodeSchema } from './schema.js';
+import { RunReaperService } from './run-reaper.service.js';
 
 @Module({
   controllers: [AnalysisController],
@@ -20,6 +21,7 @@ import { AnalysisRun, AnalysisRunSchema, Repo, RepoSchema, StoredEdge, StoredEdg
     ]),],
   providers: [
     StorageService,
+    RunReaperService,
     AnalysisService,
     { provide: REPO_SOURCE, useClass: GitHubCloneService },
     {provide :CODE_PARSER,useClass:BabelAnalyzerService},
