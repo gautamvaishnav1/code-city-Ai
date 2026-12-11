@@ -28,6 +28,7 @@ export interface GraphNode {
 // A CONNECTION
 // ─────────────────────────────────────────────
 
+<<<<<<< HEAD
 export interface GraphEdge {
   fromKey: string;
   toName?: string;
@@ -35,6 +36,15 @@ export interface GraphEdge {
   type: EdgeType;
   resolved?: boolean;
   weight?: number;
+=======
+export interface GraphEdge{
+    fromKey:string;
+    toName?:string;
+    toKey?:string;
+    type:EdgeType;
+    resolved?:boolean
+    weight?:number
+>>>>>>> origin/main
 }
 
 // ─────────────────────────────────────────────
